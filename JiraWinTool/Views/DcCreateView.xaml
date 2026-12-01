@@ -30,27 +30,7 @@
                         Text="{Binding RootDir, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
                         LabelWidth="90"/>
                 </DockPanel>
-                <controls:LabeledField Label="SVN前置地址"
-                    Placeholder="如 http://svn.sinosafe.com.cn:1580/svn/NEWPCIS/DC/2026（拼接目录名作为 SVN 地址；留空则用本地目录）"
-                    Text="{Binding SvnBase, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
-                    LabelWidth="90"/>
-                <controls:LabeledField Label="模板 DC"
-                    Placeholder="如 DC-123（用作字段参考；首次填入后自动保存）"
-                    Text="{Binding TemplateDcKey, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
-                    LabelWidth="90"/>
-                <controls:LabeledField Label="变更原因"
-                    Placeholder="留空则复制模板 DC 的变更原因；填写后覆盖写入新建 DC"
-                    Text="{Binding FixedChangeReason, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
-                    LabelWidth="90"/>
-                <controls:LabeledField Label="标签"
-                    Placeholder="如『数据变更』，多个用英文逗号分隔"
-                    Text="{Binding FixedLabels, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
-                    LabelWidth="90"/>
-                <controls:LabeledField Label="经办人"
-                    Placeholder="登录账号"
-                    Text="{Binding FixedAssignee, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
-                    LabelWidth="90"/>
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                     <TextBlock Text="测试附件" Width="90" VerticalAlignment="Center" FontSize="13" Foreground="#374151"/>
                     <TextBlock Text="{Binding TestAttachDisplay, ElementName=Root}" VerticalAlignment="Center"
                                FontSize="12" Foreground="#64748B" Margin="4,0,8,0" MaxWidth="400" TextTrimming="CharacterEllipsis"/>
@@ -73,6 +53,26 @@
                         </Button.Resources>
                     </Button>
                 </StackPanel>
+                <controls:LabeledField Label="SVN前置地址"
+                    Placeholder="如 http://svn.sinosafe.com.cn:1580/svn/NEWPCIS/DC/2026（拼接目录名作为 SVN 地址；留空则用本地目录）"
+                    Text="{Binding SvnBase, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
+                <controls:LabeledField Label="模板 DC"
+                    Placeholder="如 DC-123（用作字段参考；首次填入后自动保存）"
+                    Text="{Binding TemplateDcKey, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
+                <controls:LabeledField Label="变更原因"
+                    Placeholder="留空则复制模板 DC 的变更原因；填写后覆盖写入新建 DC"
+                    Text="{Binding FixedChangeReason, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
+                <controls:LabeledField Label="标签"
+                    Placeholder="如『数据变更』，多个用英文逗号分隔"
+                    Text="{Binding FixedLabels, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
+                <controls:LabeledField Label="经办人"
+                    Placeholder="登录账号"
+                    Text="{Binding FixedAssignee, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                     <Button x:Name="ScanBtn" Content="扫描目录" Width="110" Height="34"
                             Background="#0EA5E9" Foreground="White" BorderThickness="0"
@@ -94,6 +94,10 @@
         <Border DockPanel.Dock="Bottom" CornerRadius="12" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
                 Padding="16" Margin="0,0,0,0">
             <StackPanel>
+                <controls:LabeledField Label="理赔REQ"
+                    Placeholder="扫描目录时自动填入关联的理赔 REQ，可用逗号/换行分隔手工增删；留空则不通知"
+                    Text="{Binding ClaimsReqText, ElementName=Root, UpdateSourceTrigger=PropertyChanged}"
+                    LabelWidth="90"/>
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                     <Button x:Name="CreateBtn" Content="批量创建 DC" Width="130" Height="34"
                             Background="#22C55E" Foreground="White" BorderThickness="0"
@@ -105,6 +109,9 @@
                             </Style>
                         </Button.Resources>
                     </Button>
+                    <CheckBox x:Name="NotifyChk" Content="创建后通知理赔" Margin="14,0,0,0"
+                              VerticalAlignment="Center" FontSize="13" Foreground="#374151"
+                              IsChecked="{Binding NotifyClaimsChecked, ElementName=Root}"/>
                     <Button Content="清空" Width="80" Height="34" Margin="8,0,0,0"
                             Background="#E5E7EB" Foreground="#374151" BorderThickness="0"
                             FontSize="13" Cursor="Hand" Click="ClearBtn_Click">

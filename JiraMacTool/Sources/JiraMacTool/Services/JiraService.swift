@@ -503,21 +503,24 @@ actor JiraService {
         case unverified
     }
 
-    /// 读取 issue 已关联的其他 issue key（统一大写）；读取失败返回 nil
+    /// 读取 issue 已关联的其他 issue key（统一大写）；读取失败返回 nil。
+    /// 注意：这台 Jira（6.2.5）的 /rest/api/2/issue 不返回 issuelinks 字段（显式 fields=issuelinks 也为空），
+    /// 关联关系只能通过 JQL 函数 linkedIssues() 查询，inward/outward 双向都会包含。
     func getLinkedIssueKeys(_ key: String) async -> Set<String>? {
+        let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty else { return nil }
         do {
-            let raw = try await getIssueRaw(key)
-            guard let fields = raw["fields"] as? [String: Any] else { return nil }
-            // issuelinks 字段缺失时无法确认已有关联，按读取失败处理（避免重复关联）
-            guard let links = fields["issuelinks"] as? [[String: Any]] else { return nil }
+            let jql = "issue in linkedIssues(\(normalized))"
+                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            // 只取 key：fields=key 时该实例返回的搜索结果不带 fields 对象，直接读顶层 key
+            let data = try await makeRequest(path: "/rest/api/2/search?jql=\(jql)&fields=key&maxResults=1000")
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let issues = json["issues"] as? [[String: Any]] else { return nil }
             var keys = Set<String>()
-            for link in links {
-                if let outward = link["outwardIssue"] as? [String: Any], let k = outward["key"] as? String {
-                    keys.insert(k.uppercased())
-                }
-                if let inward = link["inwardIssue"] as? [String: Any], let k = inward["key"] as? String {
-                    keys.insert(k.uppercased())
-                }
+            for issue in issues {
+                guard let k = issue["key"] as? String else { continue }
+                let upper = k.uppercased()
+                if upper != normalized { keys.insert(upper) }
             }
             return keys
         } catch {

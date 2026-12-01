@@ -635,28 +635,31 @@ public class JiraService
         Unverified
     }
 
-    /// <summary>读取 issue 已关联的其他 issue key（统一大写）；读取失败返回 null</summary>
+    /// <summary>
+    /// 读取 issue 已关联的其他 issue key（统一大写）；读取失败返回 null。
+    /// 注意：这台 Jira（6.2.5）的 /rest/api/2/issue 不返回 issuelinks 字段（显式 fields=issuelinks 也为空），
+    /// 关联关系只能通过 JQL 函数 linkedIssues() 查询，inward/outward 双向都会包含。
+    /// </summary>
     public async Task<HashSet<string>?> GetLinkedIssueKeysAsync(string key)
     {
+        var normalized = key.Trim().ToUpperInvariant();
+        if (normalized.Length == 0) return null;
+
         await _gate.WaitAsync();
         try
         {
-            var data = await MakeRequestAsync($"/rest/api/2/issue/{key}");
+            var jql = UrlQueryEncode($"issue in linkedIssues({normalized})");
+            // 只取 key，不取 fields：该实例返回的搜索结果里 fields=key 时不带 fields 对象
+            var data = await MakeRequestAsync($"/rest/api/2/search?jql={jql}&fields=key&maxResults=1000");
             var json = ParseJObjectOrThrow(data);
-            if (json["fields"] is not JObject fields)
-                throw JiraException.DecodingError;
-
-            // issuelinks 字段缺失时无法确认已有关联，按读取失败处理（避免重复关联）
-            if (fields["issuelinks"] is not JArray links)
-                throw JiraException.DecodingError;
+            var issues = json["issues"] as JArray ?? throw JiraException.DecodingError;
 
             var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var link in links.OfType<JObject>())
+            foreach (var issue in issues.OfType<JObject>())
             {
-                var outward = link["outwardIssue"]?["key"]?.Value<string>();
-                if (!string.IsNullOrEmpty(outward)) keys.Add(outward);
-                var inward = link["inwardIssue"]?["key"]?.Value<string>();
-                if (!string.IsNullOrEmpty(inward)) keys.Add(inward);
+                var k = issue["key"]?.Value<string>();
+                if (!string.IsNullOrEmpty(k) && !k.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                    keys.Add(k);
             }
             return keys;
         }

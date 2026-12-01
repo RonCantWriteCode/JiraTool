@@ -119,6 +119,23 @@ public partial class DcCreateView : UserControl, INotifyPropertyChanged
                 v.OnPropertyChanged(nameof(TestAttachDisplay));
             }));
 
+    public static readonly DependencyProperty ClaimsReqTextProperty =
+        DependencyProperty.Register(nameof(ClaimsReqText), typeof(string), typeof(DcCreateView),
+            new PropertyMetadata("", (d, e) =>
+            {
+                var v = (DcCreateView)d;
+                v.SaveCustom("dc_claims_reqs", v.ClaimsReqText);
+                // 理赔REQ 从空变非空 → 默认勾上「创建后通知理赔」；被清空 → 取消勾选
+                var wasEmpty = string.IsNullOrWhiteSpace((string)e.OldValue);
+                var isEmpty = string.IsNullOrWhiteSpace(v.ClaimsReqText);
+                if (wasEmpty != isEmpty) v.NotifyClaimsChecked = !isEmpty;
+            }));
+
+    public static readonly DependencyProperty NotifyClaimsCheckedProperty =
+        DependencyProperty.Register(nameof(NotifyClaimsChecked), typeof(bool), typeof(DcCreateView),
+            new PropertyMetadata(false, (d, e) =>
+                ((DcCreateView)d).SaveCustom("dc_notify_claims", (bool)e.NewValue ? "true" : "false")));
+
     public static readonly DependencyProperty LogsProperty =
         DependencyProperty.Register(nameof(Logs), typeof(string), typeof(DcCreateView), new PropertyMetadata(""));
 
@@ -131,6 +148,10 @@ public partial class DcCreateView : UserControl, INotifyPropertyChanged
     public string FixedChangeReason { get => (string)GetValue(FixedChangeReasonProperty); set => SetValue(FixedChangeReasonProperty, value); }
     public string FixedAssignee { get => (string)GetValue(FixedAssigneeProperty); set => SetValue(FixedAssigneeProperty, value); }
     public string TestAttachPaths { get => (string)GetValue(TestAttachPathsProperty); set => SetValue(TestAttachPathsProperty, value); }
+    /// <summary>理赔 REQ 录入框：扫描时自动回填 Jira 关联的理赔单，可手工增删，多个用逗号/换行分隔</summary>
+    public string ClaimsReqText { get => (string)GetValue(ClaimsReqTextProperty); set => SetValue(ClaimsReqTextProperty, value); }
+    /// <summary>是否在本次批量创建 DC 后推送企业微信理赔通知</summary>
+    public bool NotifyClaimsChecked { get => (bool)GetValue(NotifyClaimsCheckedProperty); set => SetValue(NotifyClaimsCheckedProperty, value); }
     /// <summary>测试附件友好展示（仅文件名）</summary>
     public string TestAttachDisplay => string.IsNullOrEmpty(TestAttachPaths)
         ? "未选择"
@@ -159,6 +180,8 @@ public partial class DcCreateView : UserControl, INotifyPropertyChanged
         var savedAssignee = AppConfig.Shared.GetCustom("dc_fixed_assignee");
         FixedAssignee = !string.IsNullOrEmpty(savedAssignee) ? savedAssignee : AppConfig.Shared.JiraUser;
         TestAttachPaths = AppConfig.Shared.GetCustom("dc_test_attach");
+        ClaimsReqText = AppConfig.Shared.GetCustom("dc_claims_reqs");
+        NotifyClaimsChecked = AppConfig.Shared.GetCustom("dc_notify_claims") == "true";
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -232,6 +255,19 @@ public partial class DcCreateView : UserControl, INotifyPropertyChanged
                 NoItemHint.Text = $"目录 {dir} 下没有找到 REQ- 开头的子目录。";
 
             AppendLog($"扫描完成：共 {items.Count} 个待创建 DC（已按文件名系统名拆分）");
+
+            // 本次扫描结果重新查关联的理赔 REQ 并回填录入框
+            ClaimsReqText = "";
+            var reqKeys = items.Select(i => i.ReqKey)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (reqKeys.Count > 0)
+            {
+                ScanProgress.Text = "查询关联理赔 REQ...";
+                var claims = await ClaimNoticeService.Shared.FindClaimsReqKeysAsync(
+                    reqKeys, line => Dispatcher.Invoke(() => AppendLog(line)));
+                if (claims.Count > 0) ClaimsReqText = string.Join("、", claims);
+            }
         }
         catch (Exception ex)
         {
@@ -299,6 +335,22 @@ public partial class DcCreateView : UserControl, INotifyPropertyChanged
                 OpenBtn.Visibility = Visibility.Visible;
                 OpenBtn.Content = $"打开 {_lastCreatedKey}";
                 if (keys.Count == 1) OpenCreatedIssue();
+            }
+
+            // 勾选了「创建后通知理赔」：只对创建成功的 REQ 推送企业微信
+            if (NotifyClaimsChecked)
+            {
+                var createdReqKeys = selectedRows
+                    .Where(r => !string.IsNullOrEmpty(r.Model.LastCreatedKey))
+                    .Select(r => r.Model.ReqKey)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (createdReqKeys.Count > 0)
+                {
+                    CreateProgress.Text = "通知理赔中...";
+                    await ClaimNoticeService.Shared.NotifyClaimsAsync(
+                        ClaimsReqText, createdReqKeys, line => Dispatcher.Invoke(() => AppendLog(line)));
+                }
             }
         }
         catch (Exception ex)

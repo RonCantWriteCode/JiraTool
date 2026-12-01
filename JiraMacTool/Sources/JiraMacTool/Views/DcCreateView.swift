@@ -12,6 +12,10 @@ struct DcCreateView: View {
     @AppStorage("dc_fixed_change_reason") private var fixedChangeReason: String = ""
     @AppStorage("dc_fixed_assignee") private var fixedAssignee: String = ""
     @AppStorage("dc_test_attach") private var testAttachPaths: String = ""
+    /// 理赔 REQ 录入框：扫描时自动回填 Jira 关联的理赔单，可手工增删
+    @AppStorage("dc_claims_reqs") private var claimsReqText: String = ""
+    /// 勾选后：批量创建 DC 成功再推送企业微信理赔通知
+    @AppStorage("dc_notify_claims") private var notifyClaimsAfterCreate: Bool = false
 
     // 扫描结果
     @State private var items: [DcItem] = []
@@ -19,6 +23,8 @@ struct DcCreateView: View {
     @State private var isCreating: Bool = false
     @State private var logs: String = ""
     @State private var lastCreatedKey: String = ""
+    /// 上一次「理赔REQ」框的内容，用于只在空/非空发生切换时联动勾选
+    @State private var lastClaimsText: String = ""
 
     @ObservedObject private var appConfig = AppConfig.shared
 
@@ -44,11 +50,6 @@ struct DcCreateView: View {
                         }
                         .buttonStyle(.bordered)
                     }
-                    LabeledField(label: "模板 DC", placeholder: "如 DC-123（用作字段参考；首次填入后自动保存）", text: $templateDcKey, labelWidth: 80)
-                    LabeledField(label: "SVN前置地址", placeholder: "如 http://svn.sinosafe.com.cn:1580/svn/NEWPCIS/DC/2026（拼接目录名作为 SVN 地址；留空则用本地目录）", text: $svnBase, labelWidth: 80)
-                    LabeledField(label: "变更原因", placeholder: "留空则复制模板 DC 的变更原因；填写后覆盖写入新建 DC", text: $fixedChangeReason, labelWidth: 80)
-                    LabeledField(label: "标签", placeholder: "如『数据变更』，多个用英文逗号分隔", text: $fixedLabels, labelWidth: 80)
-                    LabeledField(label: "经办人", placeholder: "登录账号", text: $fixedAssignee, labelWidth: 80)
 
                     HStack(spacing: 8) {
                         Text("测试附件").font(.system(size: 12, weight: .medium)).foregroundColor(.secondary).frame(width: 80, alignment: .leading)
@@ -64,6 +65,11 @@ struct DcCreateView: View {
                         }.buttonStyle(.bordered)
                         .disabled(testAttachPaths.isEmpty)
                     }
+                    LabeledField(label: "模板 DC", placeholder: "如 DC-123（用作字段参考；首次填入后自动保存）", text: $templateDcKey, labelWidth: 80)
+                    LabeledField(label: "SVN前置地址", placeholder: "如 http://svn.sinosafe.com.cn:1580/svn/NEWPCIS/DC/2026（拼接目录名作为 SVN 地址；留空则用本地目录）", text: $svnBase, labelWidth: 80)
+                    LabeledField(label: "变更原因", placeholder: "留空则复制模板 DC 的变更原因；填写后覆盖写入新建 DC", text: $fixedChangeReason, labelWidth: 80)
+                    LabeledField(label: "标签", placeholder: "如『数据变更』，多个用英文逗号分隔", text: $fixedLabels, labelWidth: 80)
+                    LabeledField(label: "经办人", placeholder: "登录账号", text: $fixedAssignee, labelWidth: 80)
 
                     HStack(spacing: 8) {
                         Button(action: scanAction) {
@@ -102,6 +108,10 @@ struct DcCreateView: View {
 
                 // 执行
                 CardSection(title: "执行", icon: "terminal", iconColor: .green) {
+                    LabeledField(label: "理赔REQ",
+                        placeholder: "扫描目录时自动填入关联的理赔 REQ，可用逗号/换行分隔手工增删；留空则不通知",
+                        text: $claimsReqText, labelWidth: 80)
+
                     HStack(spacing: 8) {
                         Button(action: createAllAction) {
                             HStack(spacing: 5) {
@@ -116,6 +126,10 @@ struct DcCreateView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(!canCreate)
+
+                        Toggle("创建后通知理赔", isOn: $notifyClaimsAfterCreate)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12))
 
                         Button(action: { logs = ""; lastCreatedKey = "" }) {
                             HStack(spacing: 4) {
@@ -140,8 +154,16 @@ struct DcCreateView: View {
             }
             .padding(20)
         }
+        .onChange(of: claimsReqText) { newValue in
+            // 理赔REQ 从空变非空 → 默认勾上「创建后通知理赔」；被清空 → 取消勾选
+            let wasEmpty = lastClaimsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isEmpty = newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if wasEmpty != isEmpty { notifyClaimsAfterCreate = !isEmpty }
+            lastClaimsText = newValue
+        }
         .frame(minWidth: 720, minHeight: 500)
         .onAppear {
+            lastClaimsText = claimsReqText
             if templateDcKey.isEmpty {
                 templateDcKey = "DC-6273"
             }
@@ -202,6 +224,24 @@ struct DcCreateView: View {
                 }.value
                 items = scanned
                 appendLog("扫描完成：共 \(scanned.count) 个待创建 DC（已按文件名系统名拆分）")
+
+                // 本次扫描结果重新查关联的理赔 REQ 并回填录入框
+                var seen = Set<String>()
+                var reqKeys: [String] = []
+                for key in scanned.map({ $0.reqKey }) where !seen.contains(key) {
+                    seen.insert(key)
+                    reqKeys.append(key)
+                }
+                await MainActor.run { self.claimsReqText = "" }
+                guard !reqKeys.isEmpty else { return }
+
+                let claims = await ClaimNoticeService.shared.findClaimsReqKeys(
+                    underwritingReqKeys: reqKeys,
+                    logger: { line in Task { @MainActor in self.appendLog(line) } }
+                )
+                if !claims.isEmpty {
+                    await MainActor.run { self.claimsReqText = claims.joined(separator: "、") }
+                }
             } catch {
                 appendLog("[失败] 扫描目录失败：\(error.localizedDescription)")
             }
@@ -248,6 +288,21 @@ struct DcCreateView: View {
                     if let last = keys.last {
                         lastCreatedKey = last
                         if keys.count == 1 { openCreatedIssue() }
+                    }
+                }
+
+                // 勾选了「创建后通知理赔」：只对创建成功的 REQ 推送企业微信
+                if notifyClaimsAfterCreate {
+                    let created = selected.filter { !$0.lastCreatedKey.isEmpty }.map { $0.reqKey }
+                    if created.isEmpty {
+                        appendLog("[通知理赔] 没有创建成功的 REQ，未发送通知")
+                    } else {
+                        appendLog("[通知理赔] 创建后推送企业微信通知...")
+                        _ = await ClaimNoticeService.shared.notifyClaims(
+                            claimsText: claimsReqText,
+                            createdReqKeys: created,
+                            logger: { line in Task { @MainActor in self.appendLog(line) } }
+                        )
                     }
                 }
             } catch {

@@ -48,6 +48,9 @@ private final class PDFDelegateCoordinator: NSObject, WKNavigationDelegate, WKSc
     var responseSuggestedFileName: String?
     /// OA 导出只产生一个 PDF：仅处理第一个下载，取消后续下载避免干扰（与 C# 端 downloadHandled 对齐）
     var hasHandledDownload = false
+    /// 主帧导航被转为下载时，WebKit 会同时向 navigation delegate 报「帧框加载已中断」(102)，
+    /// 此标记用于把「下载接管页面」与「真正的加载失败」区分开
+    var isNavigatingToDownload = false
     /// downloadDidFinish 回调不带 webView 参数，读取 document.title 时需要它
     weak var webView: WKWebView?
 
@@ -88,11 +91,13 @@ private final class PDFDelegateCoordinator: NSObject, WKNavigationDelegate, WKSc
     // WKWebView 下载拦截（iOS 13+ / macOS 10.15+）
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         debugLog("[OAPDFExport] Navigation became download: \(navigationAction.request.url?.absoluteString ?? "unknown")")
+        isNavigatingToDownload = true
         download.delegate = self
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         debugLog("[OAPDFExport] Navigation response became download: \(navigationResponse.response.url?.absoluteString ?? "unknown")")
+        isNavigatingToDownload = true
         download.delegate = self
     }
 
@@ -285,6 +290,7 @@ private final class PDFWebViewHolder {
         coordinator.onPageFailed = nil
         coordinator.onPDFReady = nil
         coordinator.hasHandledDownload = false
+        coordinator.isNavigatingToDownload = false
         webView.loadHTMLString("about:blank", baseURL: nil)
     }
 
@@ -340,6 +346,9 @@ actor OAPDFExportService {
         guard !baseURL.isEmpty else {
             throw OAPDFExportError.invalidBaseURL
         }
+        guard let url = URL(string: printURL) else {
+            throw OAPDFExportError.invalidBaseURL
+        }
 
         let h = self.holder
         let webView = h.webView
@@ -348,6 +357,9 @@ actor OAPDFExportService {
 
         // 用 actor-isolated 标记保证 resolved 仅在 MainActor 上访问
         var resolved = false
+        /// 主帧被策略变更/重定向临时打断时的自动重试计数
+        var pageLoadRetryCount = 0
+        let maxPageLoadRetries = 2
 
         func resume(_ result: Result<(data: Data, fileName: String), Error>) {
             guard !resolved else { return }
@@ -375,6 +387,23 @@ actor OAPDFExportService {
 
         // 设置回调 — 这些闭包在 PDFDelegateCoordinator（@MainActor）的 delegate 方法中被调用
         coordinator.onPageFailed = { error in
+            // 主帧已转为下载时，WebKit 仍会对原导航报「帧框加载已中断」(102)，
+            // 属于下载接管页面的正常现象，交由 WKDownloadDelegate 继续处理
+            if coordinator.isNavigatingToDownload || coordinator.hasHandledDownload {
+                debugLog("[OAPDFExport][DIAG] 页面已转入下载流程，忽略导航中断: \(error.localizedDescription)")
+                return
+            }
+            // 「帧框加载已中断」多为首次请求被重定向/策略变更打断，同一 URL 重试通常即可恢复
+            if Self.isRecoverableInterruption(error), pageLoadRetryCount < maxPageLoadRetries {
+                pageLoadRetryCount += 1
+                debugLog("[OAPDFExport] 页面加载被中断（\(error.localizedDescription)），第 \(pageLoadRetryCount) 次自动重试")
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    guard !resolved else { return }
+                    webView.load(URLRequest(url: url))
+                }
+                return
+            }
             timeoutTask.cancel()
             resume(.failure(OAPDFExportError.pageLoadFailed(error.localizedDescription)))
         }
@@ -414,11 +443,6 @@ actor OAPDFExportService {
         // 注入 Cookie 并加载页面
         try await injectCookies(into: webView, baseURL: baseURL)
 
-        guard let url = URL(string: printURL) else {
-            timeoutTask.cancel()
-            resume(.failure(OAPDFExportError.invalidBaseURL))
-            return
-        }
         webView.load(URLRequest(url: url))
     }
 
@@ -439,6 +463,16 @@ actor OAPDFExportService {
         for cookie in httpCookies {
             await cookieStore.setCookie(cookie)
         }
+    }
+
+    /// 判断导航失败是否属于可重试的临时中断：
+    /// 「帧框加载已中断」(WebKitErrorDomain 102) 与系统取消 (NSURLErrorCancelled)
+    /// 常见于 OA 打印页首次请求被重定向/策略变更打断，重新加载同一 URL 即可恢复
+    nonisolated private static func isRecoverableInterruption(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return true }
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return true }
+        return false
     }
 
     /// 从 URL 解析默认文件名：全部路径段用 "_" 连接 + ".pdf"（与 C# 端 string.Join("_", segments) 对齐）
