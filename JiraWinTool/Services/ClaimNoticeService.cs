@@ -10,7 +10,7 @@ namespace JiraWinTool.Services;
 /// 1) 扫描目录时，查每个承保 REQ 在 Jira 上关联的其他 REQ，把系统名称（开发）为
 ///    『理赔条线 - CLM-新核心理赔系统』的挑出来回填到页面的「理赔REQ」录入框；
 /// 2) 勾选「创建后通知理赔」时，批量创建 DC 成功后，把录入框里的理赔 REQ 与本次
-///    创建成功的承保 REQ 拼成一条文本推送企业微信群机器人并 @吴润龙。
+///    创建成功的承保 REQ 拼成一条文本推送企业微信群机器人并 @李松林。
 /// 与 Mac 端 ClaimNoticeService.swift 保持一致。
 /// </summary>
 public class ClaimNoticeService
@@ -22,11 +22,11 @@ public class ClaimNoticeService
 
     /// <summary>企业微信群机器人地址（群更换后改这里即可）</summary>
     private const string WebhookUrl =
-        "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=7c1e0c4f-3303-4e58-9e1d-b4f2f9acc092";
+        "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=5f88b305-dddf-4205-968d-38b4a862ee43";
 
     /// <summary>需要 @ 的人员（mentioned_list 用企业微信 userid，正文里显示姓名）</summary>
-    private const string MentionName = "吴润龙";
-    private const string MentionUserId = "woKFZtDgAArmj6__if-m3GF8FVsJNINA";
+    private const string MentionName = "李松林";
+    private const string MentionUserId = "woKFZtDgAA4ZP8dok51yQbIelMjyOkhw";
 
     /// <summary>理赔系统的判定关键字：级联字段子选项文本包含它即认为是理赔 REQ</summary>
     private const string ClaimsSystemKeyword = "CLM-新核心理赔系统";
@@ -169,7 +169,7 @@ public class ClaimNoticeService
         if (field is JObject dict)
         {
             var parent = dict["value"]?.Value<string>()?.Trim() ?? "";
-            var child = (dict["child"] as JObject)?.["value"]?.Value<string>()?.Trim() ?? "";
+            var child = (dict["child"] as JObject)?["value"]?.Value<string>()?.Trim() ?? "";
             if (parent.Length == 0) return child;
             if (child.Length == 0) return parent;
             return $"{parent} - {child}";

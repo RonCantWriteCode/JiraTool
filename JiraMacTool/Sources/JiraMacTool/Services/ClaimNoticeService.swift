@@ -4,7 +4,7 @@ import Foundation
 /// 1) 扫描目录时，查每个承保 REQ 在 Jira 上关联的其他 REQ，把系统名称（开发）为
 ///    『理赔条线 - CLM-新核心理赔系统』的挑出来回填到页面的「理赔REQ」录入框；
 /// 2) 勾选「创建后通知理赔」时，批量创建 DC 成功后，把录入框里的理赔 REQ 与本次
-///    创建成功的承保 REQ 拼成一条文本推送企业微信群机器人并 @吴润龙。
+///    创建成功的承保 REQ 拼成一条文本推送企业微信群机器人并 @李松林。
 actor ClaimNoticeService {
     static let shared = ClaimNoticeService()
     private init() {}
@@ -12,11 +12,11 @@ actor ClaimNoticeService {
     private let jira = JiraService.shared
 
     /// 企业微信群机器人地址（群更换后改这里即可）
-    private let webhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=7c1e0c4f-3303-4e58-9e1d-b4f2f9acc092"
+    private let webhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=5f88b305-dddf-4205-968d-38b4a862ee43"
 
     /// 需要 @ 的人员（mentioned_list 用企业微信 userid，正文里显示姓名）
-    private let mentionName = "吴润龙"
-    private let mentionUserId = "woKFZtDgAArmj6__if-m3GF8FVsJNINA"
+    private let mentionName = "李松林"
+    private let mentionUserId = "woKFZtDgAA4ZP8dok51yQbIelMjyOkhw"
 
     /// 理赔系统的判定关键字：级联字段子选项文本包含它即认为是理赔 REQ
     private let claimsSystemKeyword = "CLM-新核心理赔系统"
